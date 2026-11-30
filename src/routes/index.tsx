@@ -15,7 +15,6 @@ import { isCheckoutValid, isCheckinValid, isGuestCheckoutValid, isGuestCheckinVa
 import { dashboardTripRows, inRange, rangeBounds, timeRangePresets, type TimeRangePreset } from "@/lib/dashboard-filter";
 import { ServiceNav } from "@/components/service-nav";
 import { Button } from "@/components/ui/button";
-import { scanOdometer } from "@/lib/odometer-ocr";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -52,7 +51,7 @@ const Card = ({ children, className = "" }: { children: React.ReactNode; classNa
 const inp = "w-full rounded-lg border bg-background px-3 py-2 text-sm";
 const btn = "inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground disabled:opacity-40";
 
-function Foto({ label, value, onChange, onFile }: { label: string; value?: string | undefined; onChange: (u: string) => void; onFile?: (f: File) => void }) {
+function Foto({ label, value, onChange }: { label: string; value?: string | undefined; onChange: (u: string) => void }) {
   const [open, setOpen] = useState(false);
   const [fallback, setFallback] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -64,8 +63,8 @@ function Foto({ label, value, onChange, onFile }: { label: string; value?: strin
         {value ? <img src={value} alt={label} className="h-full w-full object-cover rounded-lg" /> : <><span className="text-2xl">📷</span>{label}</>}
       </button>
       <input ref={fileRef} type="file" accept="image/*" capture="environment" className="hidden" aria-label={label}
-        onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) { onFile?.(f); void prepareOdometerImage(f).then(onChange).catch(() => onChange(URL.createObjectURL(f))); } }} />
-      {open && <LiveCamera stampName={currentUser?.nama ?? "-"} onClose={() => setOpen(false)} onUnavailable={onUnavailable} onCapture={(url, f) => { setOpen(false); onChange(url); onFile?.(f); }} />}
+        onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) { void prepareOdometerImage(f).then(onChange).catch(() => onChange(URL.createObjectURL(f))); } }} />
+      {open && <LiveCamera stampName={currentUser?.nama ?? "-"} onClose={() => setOpen(false)} onUnavailable={onUnavailable} onCapture={(url) => { setOpen(false); onChange(url); }} />}
     </>
   );
 }
@@ -91,18 +90,6 @@ function App() {
   const trips = scope ? tripsAll.filter((t) => (t.tipe === "tamu" ? inScope(t.lokasi) : inScope(kendAll.find((k) => k.nopol === t.nopol)?.area))) : tripsAll;
   const petugas = currentUser?.nama ?? SATPAM0;
   const [msg, setMsg] = useState("");
-  const [scan, setScan] = useState<{ which: "out" | "in"; state: "busy" | "ok" | "fail" } | null>(null);
-  const [editOdoIn, setEditOdoIn] = useState(false);
-  const runScan = async (which: "out" | "in", f: File) => {
-    setScan({ which, state: "busy" });
-    try {
-      const n = await scanOdometer(f);
-      if (!n) return setScan({ which, state: "fail" });
-      if (which === "out") setCo((c) => ({ ...c, odo: n })); else { setCi((c) => ({ ...c, odo: n })); setEditOdoIn(false); }
-      setScan({ which, state: "ok" });
-    } catch { setScan({ which, state: "fail" }); }
-  };
-  const scanNote = (which: "out" | "in") => scan?.which === which && <p className="mt-1 text-xs text-muted-foreground" role="status">{scan.state === "busy" ? "Membaca angka dari foto odometer…" : scan.state === "ok" ? "Angka terbaca otomatis dari foto. Tekan Edit bila tidak sesuai." : "Angka tidak terbaca dari foto, silakan isi manual."}</p>;
   const [reportBlob, setReportBlob] = useState<Blob | null>(null);
   const [reportError, setReportError] = useState("");
   const [zoom, setZoom] = useState("");
@@ -480,11 +467,11 @@ function App() {
             <div>
               <p className="mb-1 text-sm font-bold">🧭 Odometer saat berangkat (KM)</p>
               <div className="flex items-center gap-2"><input aria-label="Odometer saat berangkat (KM)" type="number" readOnly={!!kSel && kSel.odo !== null && editOdo === null} className={inp + " max-w-[200px] read-only:bg-muted"} value={co.odo} onChange={(e) => setCo({ ...co, odo: e.target.value })} />{kSel && kSel.odo !== null && (editOdo === null ? <Button type="button" size="sm" variant="outline" onClick={() => setEditOdo(co.odo)}><Pencil size={14} />Edit</Button> : <><Button type="button" size="sm" onClick={() => setEditOdo(null)}>Simpan</Button><Button type="button" size="sm" variant="outline" onClick={() => { setCo({ ...co, odo: editOdo }); setEditOdo(null); }}>Batal</Button></>)}</div>
-              {scanNote("out")}{kSel && <p className="mt-1 text-xs text-muted-foreground">Odometer terakhir tercatat: {kSel.odo === null ? "Belum tersedia" : `${kSel.odo.toLocaleString("id-ID")} KM`}</p>}
+              {kSel && <p className="mt-1 text-xs text-muted-foreground">Odometer terakhir tercatat: {kSel.odo === null ? "Belum tersedia" : `${kSel.odo.toLocaleString("id-ID")} KM`}</p>}
             </div>
             <div>
               <p className="mb-2 text-sm font-bold">Foto odometer saat berangkat</p>
-              <div className="max-w-md"><Foto label="Foto odometer" value={co.fotoOdo} onChange={(u) => setCo({ ...co, fotoOdo: u })} onFile={(f) => void runScan("out", f)} /></div>
+              <div className="max-w-md"><Foto label="Foto odometer" value={co.fotoOdo} onChange={(u) => setCo({ ...co, fotoOdo: u })} /></div>
             </div>
             </>}
             <div>
@@ -531,14 +518,14 @@ function App() {
             {!tamu && <>
             <div>
               <p className="mb-1 text-sm font-bold">🧭 Odometer akhir (KM)</p>
-              <div className="flex items-center gap-2"><input aria-label="Odometer akhir (KM)" type="number" readOnly={scan?.which === "in" && scan.state === "ok" && !!ci.odo && !editOdoIn} className={inp + " max-w-[200px] read-only:bg-muted"} value={ci.odo} onChange={(e) => setCi({ ...ci, odo: e.target.value })} />{scan?.which === "in" && scan.state === "ok" && !!ci.odo && (editOdoIn ? <Button type="button" size="sm" onClick={() => setEditOdoIn(false)}>Simpan</Button> : <Button type="button" size="sm" variant="outline" onClick={() => setEditOdoIn(true)}><Pencil size={14} />Edit</Button>)}</div>{scanNote("in")}
+              <input aria-label="Odometer akhir (KM)" type="number" className={inp + " max-w-[200px]"} value={ci.odo} onChange={(e) => setCi({ ...ci, odo: e.target.value })} />
               {tSel && <p className="mt-2 text-xs text-muted-foreground">Odometer saat berangkat: {tSel.odoOut.toLocaleString("id-ID")} KM</p>}
               {tSel && <p className="mt-1 text-xs text-muted-foreground">
                 {Number(ci.odo) > tSel.odoOut && <>Jarak tempuh <b>{(Number(ci.odo) - tSel.odoOut).toLocaleString("id-ID")} KM</b></>}</p>}
             </div>
             <div>
               <p className="mb-2 text-sm font-bold">Foto odometer saat kembali</p>
-              <div className="max-w-md"><Foto label="Foto odometer" value={ci.fotoOdo} onChange={(u) => setCi({ ...ci, fotoOdo: u })} onFile={(f) => void runScan("in", f)} /></div>
+              <div className="max-w-md"><Foto label="Foto odometer" value={ci.fotoOdo} onChange={(u) => setCi({ ...ci, fotoOdo: u })} /></div>
             </div>
             </>}
             <div>

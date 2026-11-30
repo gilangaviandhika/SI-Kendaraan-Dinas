@@ -24,3 +24,4 @@
 - Resize odometer photos during bitmap decoding where supported, bound both dimensions before AI upload, and release bitmap resources to reduce mobile camera memory pressure.
 
 - Trip photos upload from data URLs to the private trip-photos bucket during sync; the database stores object paths and clients receive short-lived signed URLs, so storage can be migrated as plain files.
+- Keep camera photo capture independent of odometer recognition; manual odometer entry must survive taking a photo while automatic recognition is disabled.
