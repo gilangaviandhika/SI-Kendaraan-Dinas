@@ -25,3 +25,4 @@
 
 - Trip photos upload from data URLs to the private trip-photos bucket during sync; the database stores object paths and clients receive short-lived signed URLs, so storage can be migrated as plain files.
 - Keep camera photo capture independent of odometer recognition; manual odometer entry must survive taking a photo while automatic recognition is disabled.
+- Compare authenticated fleet snapshots using a content digest before signing photos; bound client refreshes to visible, online tabs and periodically renew photo URLs so unchanged reads avoid repeated payloads without caching private server data.

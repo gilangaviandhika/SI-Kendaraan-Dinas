@@ -4,9 +4,9 @@ import { clearLoginSession, restoreLoginSession, saveLoginSession } from "@/lib/
 import { driverWilayah, type Driver, type Kendaraan, type Trip } from "@/lib/vehicle-data";
 import { dbLoad, dbLogin, dbLogout, dbSync, type FleetChanges } from "@/lib/fleet-db.functions";
 import { diffFleet, type FleetSnapshot } from "@/lib/fleet-sync";
+import { FLEET_POLL_MS, PHOTO_REFRESH_MS } from "@/lib/fleet-refresh";
 
 export type MasterUser = AppUser;
-const POLL_MS = 20000;
 
 function useFleetState() {
   const [kend, setKend] = useState<Kendaraan[]>([]);
@@ -20,12 +20,18 @@ function useFleetState() {
   const token = useRef<string | null>(null);
   const synced = useRef<FleetSnapshot | null>(null);
   const busy = useRef(false);
+  const version = useRef("");
+  const lastLoad = useRef(0);
+  const lastFullLoad = useRef(0);
 
-  const hydrate = useCallback((d: NonNullable<Awaited<ReturnType<typeof dbLoad>>>) => {
+  const hydrate = useCallback((d: Exclude<NonNullable<Awaited<ReturnType<typeof dbLoad>>>, { unchanged: true }>) => {
+    version.current = d.version;
+    lastLoad.current = lastFullLoad.current = Date.now();
     synced.current = { kend: d.kend, drivers: d.drivers, areas: d.areas, users: d.users, trips: d.trips };
     setKend(d.kend); setDrivers(d.drivers); setAreas(d.areas); setUsers(d.users); setTrips(d.trips); setCurrentName(d.username);
   }, []);
   const reset = useCallback(() => {
+    version.current = ""; lastLoad.current = lastFullLoad.current = 0;
     token.current = null; synced.current = null; setCurrentName(null);
     setKend([]); setDrivers([]); setAreas([]); setUsers([]); setTrips([]);
   }, []);
@@ -35,7 +41,7 @@ function useFleetState() {
     if (!t) { setSessionReady(true); return; }
     token.current = t;
     dbLoad({ data: { token: t } })
-      .then((d) => { if (d) hydrate(d); else { clearLoginSession(); reset(); } })
+      .then((d) => { if (d && !("unchanged" in d)) hydrate(d); else { clearLoginSession(); reset(); } })
       .catch(() => setSyncError("Tidak dapat terhubung ke database."))
       .finally(() => setSessionReady(true));
   }, [hydrate, reset]);
@@ -58,6 +64,7 @@ function useFleetState() {
     const sent = stateRef.current;
     try {
       const res = await dbSync({ data: { token: token.current, changes } });
+      version.current = "";
       const byId = new Map(res.trips.map((t) => [t.id, t]));
       const trips2 = sent.trips.map((t) => byId.get(t.id) ?? t);
       synced.current = { ...sent, trips: trips2 };
@@ -76,14 +83,32 @@ function useFleetState() {
   // Ambil data terbaru dari perangkat lain secara berkala bila tidak ada perubahan yang belum tersimpan.
   useEffect(() => {
     if (!currentName) return;
-    const id = setInterval(() => {
+    let loading = false;
+    let disposed = false;
+    const refresh = () => {
+      if (document.visibilityState === "hidden" || !navigator.onLine || loading || Date.now() - lastLoad.current < FLEET_POLL_MS) return;
       if (!token.current || busy.current || !synced.current || diffFleet(synced.current, stateRef.current)) return;
-      dbLoad({ data: { token: token.current } }).then((d) => {
+      const requestToken = token.current;
+      loading = true;
+      lastLoad.current = Date.now();
+      const knownVersion = Date.now() - lastFullLoad.current < PHOTO_REFRESH_MS ? version.current : "";
+      dbLoad({ data: { token: requestToken, version: knownVersion } }).then((d) => {
+        if (disposed || token.current !== requestToken) return;
         if (!d) { clearLoginSession(); reset(); return; }
+        if ("unchanged" in d) return;
         if (!busy.current && synced.current && !diffFleet(synced.current, stateRef.current)) hydrate(d);
-      }).catch(() => undefined);
-    }, POLL_MS);
-    return () => clearInterval(id);
+      }).catch(() => undefined).finally(() => { loading = false; });
+    };
+    const id = setInterval(refresh, FLEET_POLL_MS);
+    window.addEventListener("focus", refresh);
+    window.addEventListener("online", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      disposed = true; clearInterval(id);
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener("online", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
   }, [currentName, hydrate, reset]);
 
   const currentUser = users.find((u) => u.username === currentName) ?? null;
@@ -92,7 +117,7 @@ function useFleetState() {
     const { token: t, pesan } = await dbLogin({ data: { username, password } });
     if (!t) return pesan ?? "Username atau password salah.";
     const d = await dbLoad({ data: { token: t } });
-    if (!d) return "Gagal memuat data, coba lagi.";
+    if (!d || "unchanged" in d) return "Gagal memuat data, coba lagi.";
     token.current = t; saveLoginSession(t); hydrate(d); setSyncError(null);
     return true;
   };

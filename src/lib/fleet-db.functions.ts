@@ -1,5 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { validateRegistration, type AppUser } from "@/lib/access";
+import { fleetVersion } from "@/lib/fleet-refresh";
 import type { Database } from "@/integrations/supabase/types";
 type TripRow = Database["public"]["Tables"]["trips"]["Row"];
 type UserRow = Database["public"]["Tables"]["app_users"]["Row"];
@@ -96,7 +97,7 @@ export const dbLogout = createServerFn({ method: "POST" })
   .handler(async ({ data }) => { const db = await admin(); await db.from("app_sessions").delete().eq("token", data.token); return { ok: true }; });
 
 export const dbLoad = createServerFn({ method: "POST" })
-  .inputValidator((d: { token: string }) => ({ token: str(d?.token, 200) }))
+  .inputValidator((d: { token: string; version?: string }) => ({ token: str(d?.token, 200), version: str(d?.version, 64) }))
   .handler(async ({ data }) => {
     const db = await admin();
     const me = await sessionUser(db, data.token);
@@ -108,8 +109,13 @@ export const dbLoad = createServerFn({ method: "POST" })
       db.from("app_users").select("*").order("urutan"),
       db.from("trips").select("*").order("out_at", { ascending: false }).limit(5000),
     ]);
+    if ([k.error, d.error, a.error, u.error, t.error].some(Boolean)) throw new Error("Tidak dapat memuat data. Coba lagi.");
+    const version = await fleetVersion({ me, k: k.data, d: d.data, a: a.data, u: u.data, t: t.data });
+    // Compare raw object paths, not expiring signed URLs. Still authenticate every request.
+    if (data.version === version) return { unchanged: true as const, version };
     const isAdmin = me.role === "Admin";
     return {
+      version,
       username: me.username as string,
       kend: (k.data ?? []).map((r): Kendaraan => ({ nopol: r.nopol, merk: r.merk, driver: r.driver, area: r.area, admin: r.admin, odo: r.odo == null ? null : Number(r.odo), kml: r.kml == null ? null : Number(r.kml), status: r.status === "Digunakan" ? "Digunakan" : "Tersedia" })),
       drivers: (d.data ?? []).map((r): Driver => ({ nama: r.nama, wilayah: r.wilayah, tipe: r.tipe === "Backup" ? "Backup" : "Reguler" })),

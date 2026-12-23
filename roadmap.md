@@ -20,3 +20,4 @@
 - [x] Login mockup dengan peran Admin dan Security
 - [x] Perbaiki pemulihan sesi setelah kamera HP dan ringankan foto odometer; uji sesi serta alur foto
 - [x] Simpan data & foto ke database
+- [x] Hemat pembaruan antarperangkat: interval dua menit saat terlihat, respons versi untuk data tidak berubah; 68 pengujian lulus termasuk sesi dan penyimpanan.
